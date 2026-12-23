@@ -40,69 +40,8 @@ async function load(){const {data:{session}}=await sb.auth.getSession();me=null;
  me=(await sb.from('users').select('*').eq('id',session.user.id).single()).data;
  if(me&&me.status!='active'){msg='Compte suspendu.';await sb.auth.signOut();me=null}
  if(me)tab=T[R()][0]}
-async function init(){const c=cfg();if(c){sb=supabase.createClient(c.u,c.k);await load()}render()}
+async function init(){const c=cfg();if(c){let u=c.u;try{u=new URL(c.u).origin}catch(x){}sb=supabase.createClient(u,c.k);await load()}render()}
 
 const vSetup=()=>`<h2>Connexion à Supabase</h2><p class=m>Collez l’URL du projet et la clé publiable. Jamais la clé secrète.</p><form data-f=setup>${inp('u','URL du projet (https://xxxx.supabase.co)','url')}${inp('k','Clé publiable (sb_publishable_...)')}<button class=p>Enregistrer</button></form>`;
 const vAuth=()=>mode=='login'?`<h2>Connexion</h2><form data-f=login>${inp('email','Email','email')}${inp('password','Mot de passe','password')}<button class=p>Se connecter</button></form><div class=r>${btn('Créer un compte','mode','signup')}${btn('Changer de projet','reset','')}</div>`
 :`<h2>Inscription</h2><form data-f=signup>${sel('account_type','Type de compte',[['client','Importateur / exportateur'],['broker','Commissionnaire en douane'],['forwarder','Transitaire / transporteur']])}${inp('full_name','Nom et prénom')}${inp('company_name','Nom de l’entreprise')}${inp('phone','Téléphone','tel')}${inp('email','Email','email')}${inp('password','Mot de passe (8 caractères minimum)','password','required minlength=8')}<label><input type=checkbox name=terms required style="width:auto"> J’accepte les conditions générales</label><button class=p>Créer mon compte</button></form><div class=r>${btn('J’ai déjà un compte','mode','login')}</div>`;
-
-async function vReq(){const [rs,dr]=await Promise.all([q(sb.from('service_requests').select('*,quotes(*)').order('created_at',{ascending:false})),q(sb.from('directory').select('id,commercial_name,verified,rating_avg'))]);
- const nm=Object.fromEntries(dr.map(x=>[x.id,x]));
- return '<h2>Mes demandes</h2><p class=m>Les montants excluent les droits et taxes douaniers.</p>'+list(rs.map(r=>`<article><h3>${e(r.goods_description)}</h3>${OP[r.operation_type]}, ${e(r.origin_country)} vers ${e(r.destination_country)}, ${TR[r.transport_mode]}. ${RS[r.status]}.${r.declared_value!=null?'<br>Valeur : '+f(r.declared_value)+' ('+e(r.currency)+')':''}
- ${list(r.quotes.sort((a,b)=>a.service_amount+a.known_fees-b.service_amount-b.known_fees).map(x=>{const p=nm[x.professional_organization_id]||{};return `<article><b>${e(p.commercial_name||'Professionnel')}</b> ${p.verified?'(vérifié)':''} ${p.rating_avg?p.rating_avg+'/5':''}<div class=big>${f(+x.service_amount+ +x.known_fees)}</div>Honoraires ${f(x.service_amount)}, frais connus ${f(x.known_fees)}<br>Inclus : ${e(x.description)}<br>Exclus : ${e(x.exclusions||'rien de précisé')}<br><small>Valable jusqu’au ${e(x.validity_date)}. ${QS[x.status]}</small>${r.status=='open'&&x.status=='sent'?`<div class=r>${btn('Accepter ce devis','acc',x.id,1)}</div>`:''}</article>`}),'<small>Aucun devis pour le moment.</small>')}</article>`),'Aucune demande.')}
-const vNew=()=>`<h2>Nouvelle demande</h2><form data-f=newreq>${sel('operation_type','Opération',[['import','Importation'],['export','Exportation']])}${inp('goods_description','Marchandise')}${inp('quantity','Quantité','text','')}${inp('declared_value','Valeur déclarée','number','min=0')}${sel('currency','Devise',[['XOF','XOF'],['EUR','EUR'],['USD','USD']])}${inp('origin_country','Pays d’origine')}${inp('destination_country','Pays de destination')}${sel('transport_mode','Transport',[['sea','Maritime'],['air','Aérien'],['road','Terrestre']])}<button class=p>Soumettre ma demande</button></form>`;
-async function vDir(){const r=await q(sb.from('directory').select('*').order('verified',{ascending:false}));
- return '<h2>Professionnels</h2>'+list(r.map(p=>`<article><h3>${e(p.commercial_name)}</h3>${p.professional_type=='broker'?'Commissionnaire en douane':'Transitaire'}${p.verified?', vérifié':', non vérifié'}${p.rating_avg?', '+p.rating_avg+'/5 ('+p.rating_count+' avis)':''}<br>${e(p.description||'')}</article>`),'Aucun professionnel.')}
-async function vCases(){const r=await q(sb.from('customs_cases').select('*,service_requests(goods_description)').order('created_at',{ascending:false}));
- return '<h2>Dossiers</h2>'+list(r.map(c=>`<article><h3>${e(c.case_reference)}</h3>${e(c.service_requests?.goods_description)}<br>${SL[c.status]}<div class=r>${btn('Ouvrir','open',c.id,1)}</div></article>`),'Aucun dossier. Il apparaît après l’acceptation d’un devis.')}
-async function vOpen(){const [rs,qs]=await Promise.all([q(sb.from('service_requests').select('*').eq('status','open').order('created_at',{ascending:false})),q(sb.from('quotes').select('request_id').eq('professional_organization_id',me.organization_id))]);
- const done=new Set(qs.map(x=>x.request_id));
- return '<h2>Demandes ouvertes</h2><p class=m>Il faut un compte vérifié pour les voir.</p>'+list(rs.map(r=>`<article><h3>${e(r.goods_description)}</h3>${OP[r.operation_type]}, ${e(r.origin_country)} vers ${e(r.destination_country)}, ${TR[r.transport_mode]}. ${e(r.quantity||'')}${r.declared_value!=null?'<br>Valeur : '+f(r.declared_value):''}
- ${done.has(r.id)?'<p>Votre devis est envoyé.</p>':`<form data-f=quote data-r=${r.id}>${inp('service_amount','Honoraires (FCFA)','number','required min=0')}${inp('known_fees','Frais connus (FCFA)','number','required min=0 value=0')}${inp('description','Prestations incluses')}${inp('exclusions','Exclusions (droits et taxes douaniers inclus)','text','')}${inp('validity_date','Valable jusqu’au','date')}<button class=p>Envoyer le devis</button></form>`}</article>`),'Aucune demande ouverte.')}
-async function vCred(){const [p,c]=await Promise.all([q(sb.from('professional_profiles').select('*').eq('organization_id',me.organization_id).single()),q(sb.from('credentials').select('*').eq('organization_id',me.organization_id))]);
- return `<h2>Agrément</h2><p>Statut : <b>${{pending:'En attente de vérification',verified:'Vérifié',rejected:'Refusé'}[p.verification_status]}</b></p>${list(c.map(x=>`<div>${e(x.document_type)}, ${x.verification_status}</div>`),'Aucun justificatif envoyé.')}<form data-f=cred>${inp('t','Type de justificatif (agrément, registre...)')}${inp('file','Fichier PDF, JPG ou PNG','file','required accept=".pdf,.jpg,.jpeg,.png"')}<button class=p>Envoyer le justificatif</button></form>`}
-async function vAdm(){const x=await q(sb.rpc('admin_dashboard')),L={users:'Utilisateurs',organizations:'Entreprises',verified_professionals:'Professionnels vérifiés',requests:'Demandes',quotes:'Devis',active_cases:'Dossiers actifs',active_subscriptions:'Abonnements payants',revenue_xof:'Revenus (FCFA)',open_complaints:'Réclamations ouvertes'};
- return '<h2>Vue globale</h2><div class=g>'+Object.entries(L).map(([k,l])=>`<article><div class=big>${Number(x[k]).toLocaleString('fr-FR')}</div>${l}</article>`).join('')+'</div>'}
-async function vVer(){const r=await q(sb.rpc('admin_pending_professionals'));
- return '<h2>Vérifications</h2><p class=m>Contrôlez l’agrément à la source officielle avant de valider.</p>'+list(r.map(p=>`<article><h3>${e(p.name)}</h3>${p.professional_type=='broker'?'Commissionnaire':'Transitaire'}, ${p.credentials} justificatif(s), inscrit le ${d(p.registered_at)}<div class=r>${btn('Valider','ver',p.organization_id,1,'data-s=verified')}${btn('Refuser','ver',p.organization_id,0,'data-s=rejected')}</div></article>`),'Aucun professionnel en attente.')}
-
-async function vCase(id){
- const c=await q(sb.from('customs_cases').select('*,service_requests(goods_description)').eq('id',id).single());
- const [ev,dc,rv]=await Promise.all([q(sb.from('case_timeline').select('*').eq('case_id',id).order('id',{ascending:false})),q(sb.from('documents').select('*').eq('case_id',id).order('created_at')),q(sb.from('reviews').select('*').eq('case_id',id))]);
- let cv=null,ms=[];if(R()!='admin'){try{cv=await q(sb.rpc('start_conversation',{p_request:c.request_id,p_pro:c.professional_organization_id}));ms=await q(sb.from('messages').select('*').eq('conversation_id',cv).order('created_at'))}catch(x){}}
- const i=S.findIndex(s=>s[0]==c.status),next=S[Math.min(i+1,8)][0];
- return `${btn('Retour aux dossiers','back','')}<h2>${e(c.case_reference)}</h2><article><b>${e(c.service_requests?.goods_description)}</b><ol>${S.slice(0,9).map((s,k)=>`<li class="s ${k<i||c.status=='closed'?'d':k==i?'c':''}">${s[1]}</li>`).join('')}</ol>${c.status=='suspended'?'<b>Dossier suspendu</b>':''}
- ${R()!='client'&&c.status!='closed'?`<form data-f=status>${sel('s','Nouveau statut',S.map(s=>[s[0],s[1]]).map(s=>s))}<button class=p>Mettre à jour</button></form>`.replace(`value="${next}"`,`value="${next}" selected`):''}</article>
- <article><h3>Documents</h3>${list(dc.filter(x=>!x.deleted_at).map(x=>`<div>${e(x.document_type)} ${btn('Télécharger','dl',x.storage_path)}</div>`),'Aucun document.')}<form data-f=doc>${inp('t','Type (facture, colisage, connaissement...)')}${inp('file','Fichier PDF, JPG ou PNG','file','required accept=".pdf,.jpg,.jpeg,.png"')}<button class=p>Ajouter</button></form></article>
- ${cv?`<article><h3>Messages</h3>${list(ms.map(m=>`<p><small>${m.sender_id==me.id?'Vous':'Autre partie'}, ${d(m.created_at)}</small><br>${e(m.content)}</p>`),'Aucun message.')}<form data-f=msg data-c=${cv}>${inp('t','Votre message')}<button class=p>Envoyer</button></form></article>`:''}
- ${R()=='client'&&c.status=='closed'?`<article><h3>Votre avis</h3>${rv.length?'Note enregistrée : '+rv[0].rating+'/5':`<form data-f=review>${sel('rating','Note',[5,4,3,2,1].map(n=>[n,n+' sur 5']))}${inp('comment','Commentaire','text','')}<button class=p>Envoyer</button></form>`}</article>`:''}
- <article><h3>Historique</h3>${ev.map(x=>`<div><small>${d(x.created_at)}</small> ${e(x.label)}</div>`).join('')}</article>`}
-const V={'Demandes':vReq,'Nouvelle demande':async()=>vNew(),'Dossiers':vCases,'Annuaire':vDir,'Demandes ouvertes':vOpen,'Agrément':vCred,'Vue globale':vAdm,'Vérifications':vVer};
-
-async function render(){
- $('top').innerHTML='<b>TransiFlow</b>'+(me?`<span><small>${e(me.full_name||me.email)}</small> ${btn('Quitter','out','')}</span>`:'');
- const nav=me&&!cur?`<nav>${T[R()].map(t=>`<button class="${t==tab?'on':''}" data-a=go data-v="${t}">${t}</button>`).join('')}</nav>`:'';
- let h;try{h=!sb?vSetup():!me?vAuth():cur?await vCase(cur):await V[tab]()}catch(x){h='<p class=err>'+e(x.message)+'</p>'}
- $('app').innerHTML=nav+(msg?`<p class=bn>${e(msg)}</p>`:'')+h;msg=''}
-async function up(file,dir){if(!file||!file.size)throw Error('Choisissez un fichier.');if(!/^(application\/pdf|image\/(jpeg|png))$/.test(file.type)||file.size>10485760)throw Error('PDF, JPG ou PNG, 10 Mo maximum.');
- const p=`${me.organization_id}/${dir}/${Date.now()}-${file.name.replace(/[^\w.\-]/g,'_')}`;await q(sb.storage.from('documents').upload(p,file));return p}
-document.onclick=ev=>{const b=ev.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,v=b.dataset.v;
- if(a=='go'){tab=v;cur=null;render()}else if(a=='open'){cur=v;render()}else if(a=='back'){cur=null;render()}
- else if(a=='mode'){mode=v;render()}else if(a=='out')sb.auth.signOut().then(()=>{me=null;cur=null;render()})
- else if(a=='acc'){if(confirm('Accepter ce devis ?'))act(sb.rpc('accept_quote',{p_quote:v}),'Devis accepté, dossier créé.')}
- else if(a=='ver')act(sb.rpc('admin_verify',{p_org:v,p_status:b.dataset.s}),'Mis à jour.')
- else if(a=='dl')sb.storage.from('documents').createSignedUrl(v,60).then(r=>r.error?(msg=r.error.message,render()):window.open(r.data.signedUrl,'_blank'))
- else if(a=='reset'){localStorage.removeItem('tf_cfg');location.reload()}};
-document.onsubmit=ev=>{ev.preventDefault();const F=ev.target,k=F.dataset.f,o=Object.fromEntries(new FormData(F));
- if(k=='setup'){localStorage.tf_cfg=JSON.stringify({u:o.u.trim(),k:o.k.trim()});return init()}
- if(k=='login')return act(sb.auth.signInWithPassword({email:o.email,password:o.password}).then(async r=>{await load();return r}));
- if(k=='signup')return act(sb.auth.signUp({email:o.email,password:o.password,options:{data:{account_type:o.account_type,full_name:o.full_name,company_name:o.company_name,phone:o.phone,terms:'true'}}}).then(async r=>{await load();mode='login';return r}),'Compte créé. Confirmez votre email si demandé, puis connectez-vous.');
- if(k=='newreq'){o.client_organization_id=me.organization_id;o.declared_value=o.declared_value===''?null:+o.declared_value;tab='Demandes';return act(sb.from('service_requests').insert(o),'Demande envoyée.')}
- if(k=='quote'){tab='Demandes ouvertes';return act(sb.from('quotes').insert({request_id:F.dataset.r,professional_organization_id:me.organization_id,service_amount:+o.service_amount,known_fees:+o.known_fees,currency:'XOF',description:o.description,exclusions:o.exclusions||null,validity_date:o.validity_date}),'Devis envoyé. Montants hors droits et taxes.')}
- if(k=='status')return act(sb.rpc('set_case_status',{p_case:cur,p_status:o.s}),'Statut mis à jour.');
- if(k=='msg')return act(sb.from('messages').insert({conversation_id:F.dataset.c,content:o.t}));
- if(k=='review')return act(sb.from('customs_cases').select('professional_organization_id').eq('id',cur).single().then(r=>sb.from('reviews').insert({case_id:cur,professional_organization_id:r.data.professional_organization_id,rating:+o.rating,comment:o.comment||null})),'Merci pour votre avis.');
- if(k=='doc')return act((async()=>sb.from('documents').insert({case_id:cur,document_type:o.t,storage_path:await up(o.file,cur),visibility:'shared'}))(),'Document ajouté.');
- if(k=='cred')return act((async()=>sb.from('credentials').insert({organization_id:me.organization_id,document_type:o.t,document_path:await up(o.file,'credentials')}))(),'Justificatif envoyé.')};
-init();
-</script></body></html>
